@@ -2,6 +2,7 @@
 {
     using System;
     using System.Globalization;
+    using System.Runtime.Versioning;
     using System.Text.RegularExpressions;
     using System.Threading;
     using System.Threading.Tasks;
@@ -79,6 +80,7 @@
         /// <summary>
         /// Queries the current location from the Windows 10/11 Geolocation API.
         /// </summary>
+        [SupportedOSPlatform("windows10.0.10240.0")]
         public static async Task<LatLong> GetAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default)
         {
             var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(5);
@@ -125,6 +127,7 @@
         /// <summary>
         /// Synchronous wrapper for <see cref="GetAsync"/>.
         /// </summary>
+        [SupportedOSPlatform("windows10.0.10240.0")]
         public static LatLong Get()
         {
             return GetAsync().GetAwaiter().GetResult();

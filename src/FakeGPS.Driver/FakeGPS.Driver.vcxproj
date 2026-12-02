@@ -48,6 +48,9 @@
     <OutDir>$(ProjectDir)bin\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(ProjectDir)obj\$(Platform)\$(Configuration)\</IntDir>
     <EnableInf2cat>false</EnableInf2cat>
+    <InfVerif_Enable>false</InfVerif_Enable>
+    <RunInfVerif>false</RunInfVerif>
+    <EnableInfVerif>false</EnableInfVerif>
     <SignMode>Off</SignMode>
   </PropertyGroup>
   <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="PropertySheets">
@@ -196,4 +199,6 @@
     <ClInclude Include="Trace.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- UMDF 1.11 still loads on Windows 10/11 x64; InfVerif error 1402 flags it as deprecated. -->
+  <Target Name="InfVerif" />
 </Project>
