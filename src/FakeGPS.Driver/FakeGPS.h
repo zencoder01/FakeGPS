@@ -85,8 +85,8 @@ public:
         _In_ IWDFIoRequest*     pRequest,
         _In_ ULONG              ControlCode);
 
-    inline HRESULT EnterProcessing(DWORD64 dwControlFlag);
-    inline void    ExitProcessing(DWORD64 dwControlFlag);
+    HRESULT EnterProcessing(DWORD64 dwControlFlag);
+    void    ExitProcessing(DWORD64 dwControlFlag);
 
 private:
 

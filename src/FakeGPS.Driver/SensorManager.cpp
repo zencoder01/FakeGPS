@@ -1138,12 +1138,12 @@ VOID CSensorManager::Activate()
     return;
 }
 
-inline HRESULT CSensorManager::EnterProcessing(DWORD64 dwControlFlag)
+HRESULT CSensorManager::EnterProcessing(DWORD64 dwControlFlag)
 {
     return m_pDevice->EnterProcessing(dwControlFlag);
 }
 
-inline void CSensorManager::ExitProcessing(DWORD64 dwControlFlag)
+void CSensorManager::ExitProcessing(DWORD64 dwControlFlag)
 {
     m_pDevice->ExitProcessing(dwControlFlag);
 }

@@ -50,8 +50,8 @@ public:
         SIZE_T          OutputBufferSizeInBytes);
 
 private:
-    inline HRESULT EnterProcessing(DWORD64 dwControlFlag);
-    inline void    ExitProcessing(DWORD64 dwControlFlag);
+    HRESULT EnterProcessing(DWORD64 dwControlFlag);
+    void    ExitProcessing(DWORD64 dwControlFlag);
 
     CFakeGPS*          m_pParentDevice; // Parent device object
 };

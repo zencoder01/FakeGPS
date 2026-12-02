@@ -3,12 +3,14 @@
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Runtime.Versioning;
     using System.Security;
     using Microsoft.Win32;
 
     /// <summary>
     /// Helper for reading and writing FakeGPS settings in the Windows Registry.
     /// </summary>
+    [SupportedOSPlatform("windows")]
     public static class RegistryHelper
     {
         /// <summary>

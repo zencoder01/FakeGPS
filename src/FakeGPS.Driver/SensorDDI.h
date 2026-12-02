@@ -64,8 +64,8 @@ public:
         _In_ CSensor*  pSensor,
         _In_ IWDFFile* appID);
 
-    inline HRESULT EnterProcessing(DWORD64 dwControlFlag);
-    inline void    ExitProcessing(DWORD64 dwControlFlag);
+    HRESULT EnterProcessing(DWORD64 dwControlFlag);
+    void    ExitProcessing(DWORD64 dwControlFlag);
 
     // COM Interface methods
 public:

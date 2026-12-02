@@ -41,6 +41,8 @@ jobs:
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
 
       - name: Restore WDK & SDK NuGet Packages
         run: nuget restore packages.config -PackagesDirectory packages

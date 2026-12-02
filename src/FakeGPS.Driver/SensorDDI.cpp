@@ -3198,12 +3198,12 @@ HRESULT CSensorDDI::GetGeolocationSensorObject(
     return hr;
 }
 
-inline HRESULT CSensorDDI::EnterProcessing(DWORD64 dwControlFlag)
+HRESULT CSensorDDI::EnterProcessing(DWORD64 dwControlFlag)
 {
     return m_pSensorManager->EnterProcessing(dwControlFlag);
 }
 
-inline void CSensorDDI::ExitProcessing(DWORD64 dwControlFlag)
+void CSensorDDI::ExitProcessing(DWORD64 dwControlFlag)
 {
     m_pSensorManager->ExitProcessing(dwControlFlag);
 }

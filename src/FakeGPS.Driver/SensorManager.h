@@ -53,8 +53,8 @@ public:
         _Out_ SensorType* pSensorType,
         _Out_ DWORD* pSensorIdx);
 
-    inline HRESULT EnterProcessing(DWORD64 dwControlFlag);
-    inline void    ExitProcessing(DWORD64 dwControlFlag);
+    HRESULT EnterProcessing(DWORD64 dwControlFlag);
+    void    ExitProcessing(DWORD64 dwControlFlag);
 
 public:
 

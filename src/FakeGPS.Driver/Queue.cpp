@@ -190,12 +190,12 @@ STDMETHODIMP_(void) CMyQueue::OnDeviceIoControl(
     }
 }
 
-inline HRESULT CMyQueue::EnterProcessing(DWORD64 dwControlFlag)
+HRESULT CMyQueue::EnterProcessing(DWORD64 dwControlFlag)
 {
     return m_pParentDevice->EnterProcessing(dwControlFlag);
 }
 
-inline void CMyQueue::ExitProcessing(DWORD64 dwControlFlag)
+void CMyQueue::ExitProcessing(DWORD64 dwControlFlag)
 {
     m_pParentDevice->ExitProcessing(dwControlFlag);
 }

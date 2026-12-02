@@ -605,7 +605,7 @@ HRESULT CFakeGPS::ProcessIoControlRadioManagement(
 }
 
 
-inline HRESULT CFakeGPS::EnterProcessing(DWORD64 dwControlFlag)
+HRESULT CFakeGPS::EnterProcessing(DWORD64 dwControlFlag)
 {
     //Trace(TRACE_LEVEL_INFORMATION, "%!FUNC! Entry");
 
@@ -619,7 +619,7 @@ inline HRESULT CFakeGPS::EnterProcessing(DWORD64 dwControlFlag)
     return hr;
 }
 
-inline void CFakeGPS::ExitProcessing(DWORD64 dwControlFlag)
+void CFakeGPS::ExitProcessing(DWORD64 dwControlFlag)
 {
     //Trace(TRACE_LEVEL_INFORMATION, "%!FUNC! Entry");
 
