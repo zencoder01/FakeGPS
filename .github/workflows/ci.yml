@@ -46,7 +46,17 @@ jobs:
         run: nuget restore packages.config -PackagesDirectory packages
 
       - name: Build FakeGPS.Driver (Release|x64)
-        run: msbuild src/FakeGPS.Driver/FakeGPS.Driver.vcxproj /p:Configuration=Release /p:Platform=x64 /m
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $toolDirs = Get-ChildItem -Path "packages" -Include "stampinf.exe","tracewpp.exe","inf2cat.exe" -Recurse |
+            Where-Object { $_.FullName -match "x64|x86" } |
+            ForEach-Object { $_.DirectoryName } |
+            Select-Object -Unique
+          Write-Host "Adding WDK tool directories to PATH:"
+          $toolDirs | ForEach-Object { Write-Host "  $_" }
+          $env:PATH = (($toolDirs -join ";") + ";" + $env:PATH)
+          msbuild src/FakeGPS.Driver/FakeGPS.Driver.vcxproj /p:Configuration=Release /p:Platform=x64 /m
 
       - name: Package, Catalog & Test-Sign Driver
         shell: pwsh
