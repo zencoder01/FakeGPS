@@ -58,7 +58,7 @@ jobs:
           Write-Host "Adding WDK tool directories to PATH:"
           $toolDirs | ForEach-Object { Write-Host "  $_" }
           $env:PATH = (($toolDirs -join ";") + ";" + $env:PATH)
-          msbuild src/FakeGPS.Driver/FakeGPS.Driver.vcxproj /p:Configuration=Release /p:Platform=x64 /m
+          msbuild src/FakeGPS.Driver/FakeGPS.Driver.vcxproj "/t:StampInf;Build" /p:Configuration=Release /p:Platform=x64 /m
 
       - name: Package, Catalog & Test-Sign Driver
         shell: pwsh

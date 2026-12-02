@@ -3,6 +3,7 @@
     using System;
     using System.Diagnostics;
     using System.Globalization;
+    using System.Runtime.Versioning;
     using System.Threading.Tasks;
     using CommandLine;
     using FakeGPS.Common;
@@ -10,6 +11,7 @@
     /// <summary>
     /// The FakeGPS Command Line Program.
     /// </summary>
+    [SupportedOSPlatform("windows10.0.10240.0")]
     internal static class Program
     {
         public static async Task<int> Main(string[] args)
