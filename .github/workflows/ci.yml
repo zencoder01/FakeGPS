@@ -50,7 +50,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $toolDirs = Get-ChildItem -Path "packages" -Include "stampinf.exe","tracewpp.exe","inf2cat.exe" -Recurse |
-            Where-Object { $_.FullName -match "x64|x86" } |
+            Where-Object { $_.DirectoryName -match "\\x64$" } |
             ForEach-Object { $_.DirectoryName } |
             Select-Object -Unique
           Write-Host "Adding WDK tool directories to PATH:"
@@ -76,7 +76,7 @@ jobs:
             Copy-Item "src/FakeGPS.Driver/FakeGPS.inf" -Destination "$out/FakeGPS.inf" -Force
           }
 
-          $inf2cat = Get-ChildItem -Path "packages" -Filter "inf2cat.exe" -Recurse | Select-Object -First 1
+          $inf2cat = Get-ChildItem -Path "packages" -Filter "inf2cat.exe" -Recurse | Where-Object { $_.DirectoryName -match "\\(x64|x86)$" } | Select-Object -First 1
           if ($inf2cat) {
             Write-Host "Running Inf2Cat: $($inf2cat.FullName)"
             & $inf2cat.FullName /driver:"$((Resolve-Path $out).Path)" /os:10_X64
