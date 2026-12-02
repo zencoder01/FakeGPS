@@ -200,5 +200,5 @@
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <!-- UMDF 1.11 still loads on Windows 10/11 x64; InfVerif error 1402 flags it as deprecated. -->
-  <Target Name="InfVerif" />
+  <Target Name="InfVerif" DependsOnTargets="StampInf" />
 </Project>
