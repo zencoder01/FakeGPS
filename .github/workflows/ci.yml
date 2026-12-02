@@ -1,0 +1,139 @@
+name: Build & Package FakeGPS
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+  workflow_dispatch:
+
+jobs:
+  build-cli-and-tests:
+    name: Build & Test .NET 8 CLI
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run Unit Tests
+        run: dotnet test src/FakeGPS.Tests/FakeGPS.Tests.csproj -c Release --verbosity normal
+
+      - name: Publish Single-File CLI (win-x64)
+        run: dotnet publish src/FakeGPS/FakeGPS.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o artifacts/cli
+
+      - name: Upload CLI Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FakeGPS-CLI-win-x64
+          path: artifacts/cli/FakeGPS.exe
+
+  build-driver:
+    name: Build & Test-Sign UMDF Driver (x64)
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore WDK & SDK NuGet Packages
+        run: nuget restore packages.config -PackagesDirectory packages
+
+      - name: Build FakeGPS.Driver (Release|x64)
+        run: msbuild src/FakeGPS.Driver/FakeGPS.Driver.vcxproj /p:Configuration=Release /p:Platform=x64 /m
+
+      - name: Package, Catalog & Test-Sign Driver
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = "artifacts/driver"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          $dll = Get-ChildItem -Path "src/FakeGPS.Driver/bin/x64/Release" -Filter "FakeGPS.dll" -Recurse | Select-Object -First 1
+          if (-not $dll) { throw "FakeGPS.dll not found after build!" }
+          Copy-Item $dll.FullName -Destination "$out/FakeGPS.dll" -Force
+
+          $inf = Get-ChildItem -Path "src/FakeGPS.Driver/bin/x64/Release" -Filter "FakeGPS.inf" -Recurse | Select-Object -First 1
+          if ($inf) {
+            Copy-Item $inf.FullName -Destination "$out/FakeGPS.inf" -Force
+          } else {
+            Copy-Item "src/FakeGPS.Driver/FakeGPS.inf" -Destination "$out/FakeGPS.inf" -Force
+          }
+
+          $inf2cat = Get-ChildItem -Path "packages" -Filter "inf2cat.exe" -Recurse | Select-Object -First 1
+          if ($inf2cat) {
+            Write-Host "Running Inf2Cat: $($inf2cat.FullName)"
+            & $inf2cat.FullName /driver:"$((Resolve-Path $out).Path)" /os:10_X64
+          } else {
+            Write-Warning "inf2cat.exe not found in WDK packages"
+          }
+
+          $cert = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject "CN=FakeGPS Test Driver Signing" `
+            -KeyUsage DigitalSignature `
+            -FriendlyName "FakeGPS Test Cert" `
+            -CertStoreLocation "Cert:\CurrentUser\My" `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+
+          Export-Certificate -Cert $cert -FilePath "$out/FakeGPS-TestCert.cer" | Out-Null
+
+          $signtool = Get-ChildItem -Path "packages" -Filter "signtool.exe" -Recurse | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          if (-not $signtool) {
+            $signtool = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "signtool.exe" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "x64" } | Select-Object -Last 1
+          }
+          if ($signtool) {
+            Write-Host "Signing with: $($signtool.FullName)"
+            & $signtool.FullName sign /v /fd SHA256 /sha1 $cert.Thumbprint "$out/FakeGPS.dll"
+            if (Test-Path "$out/FakeGPS.cat") {
+              & $signtool.FullName sign /v /fd SHA256 /sha1 $cert.Thumbprint "$out/FakeGPS.cat"
+            }
+          }
+
+          Get-ChildItem $out | Format-Table Name, Length
+
+      - name: Upload Driver Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FakeGPS-Driver-win-x64
+          path: artifacts/driver/
+
+  package-release:
+    name: Assemble FakeGPS-win-x64 Bundle
+    needs: [ build-cli-and-tests, build-driver ]
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download CLI
+        uses: actions/download-artifact@v4
+        with:
+          name: FakeGPS-CLI-win-x64
+          path: bundle
+
+      - name: Download Driver
+        uses: actions/download-artifact@v4
+        with:
+          name: FakeGPS-Driver-win-x64
+          path: bundle
+
+      - name: Add Scripts & README
+        shell: pwsh
+        run: |
+          Copy-Item scripts/install.ps1 bundle/
+          Copy-Item scripts/uninstall.ps1 bundle/
+          Copy-Item README.md bundle/
+          Compress-Archive -Path bundle/* -DestinationPath FakeGPS-win-x64.zip -Force
+
+      - name: Upload Complete Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: FakeGPS-win-x64
+          path: FakeGPS-win-x64.zip

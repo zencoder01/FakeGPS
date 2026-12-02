@@ -18,6 +18,35 @@ Description:
 #include "Sensor.h"
 #include "GeolocationSensor.h"
 #include "GeolocationSensor.tmh"
+#include <locale.h>
+#include <math.h>
+
+static bool ParseInvariantDouble(_In_opt_ LPCWSTR pszValue, _Out_ DOUBLE* pdblOut)
+{
+    if (pszValue == nullptr || pdblOut == nullptr || pszValue[0] == L'\0')
+    {
+        return false;
+    }
+
+    _locale_t cLocale = _create_locale(LC_NUMERIC, "C");
+    wchar_t* pszEnd = nullptr;
+    DOUBLE dblVal = (cLocale != nullptr)
+        ? _wcstod_l(pszValue, &pszEnd, cLocale)
+        : wcstod(pszValue, &pszEnd);
+
+    if (cLocale != nullptr)
+    {
+        _free_locale(cLocale);
+    }
+
+    if (pszEnd == pszValue || !_finite(dblVal))
+    {
+        return false;
+    }
+
+    *pdblOut = dblVal;
+    return true;
+}
 
 #if USE_GEOLOCATION_SPECIFIC_UNIQUE_ID
 // {A3921B4F-BEEF-BEEF-94DB-47F59CBDE2C9}
@@ -96,7 +125,16 @@ CGeolocationSensor::CGeolocationSensor
     Object constructor function
 
 --*/
-CGeolocationSensor::CGeolocationSensor()
+CGeolocationSensor::CGeolocationSensor() :
+    m_Latitude(0.0),
+    m_Longitude(0.0),
+    m_Altitude(0.0),
+    m_ErrorRadius(5.0),
+    m_Speed(0.0),
+    m_Heading(0.0),
+    m_fLocationChanged(FALSE),
+    m_fHasReportedOnce(FALSE),
+    m_pWdfDevice(nullptr)
 {
 }
 
@@ -428,37 +466,39 @@ HRESULT CGeolocationSensor::SetGeolocationDefaultValues(_In_ IWDFDevice* pWdfDev
     if (SUCCEEDED(hr))
     {
         PROPVARIANT var;
+        PropVariantInit(&var);
 
         hr = spPropStore->GetNamedValue(PROP_STORE_KEY_RADIO_STATE, &var);
-        if (SUCCEEDED(hr))
+        if (SUCCEEDED(hr) && var.vt == VT_UI4)
         {
             m_ulCurrentGeolocationRadioState = var.ulVal;
             m_ulRequiredGeolocationRadioState = var.ulVal;
         }
         else
         {
-            PropVariantInit(&var);
+            PropVariantClear(&var);
             var.vt = VT_UI4;
             var.ulVal = m_ulCurrentGeolocationRadioState;
             hr = spPropStore->SetNamedValue(PROP_STORE_KEY_RADIO_STATE, &var);
-            PropVariantClear(&var);
         }
+        PropVariantClear(&var);
 
         if (SUCCEEDED(hr))
         {
+            PropVariantInit(&var);
             hr = spPropStore->GetNamedValue(PROP_STORE_KEY_PREVIOUS_RADIO_STATE, &var);
-            if (SUCCEEDED(hr))
+            if (SUCCEEDED(hr) && var.vt == VT_UI4)
             {
                 m_ulPreviousGeolocationRadioState = var.ulVal;
             }
             else
             {
-                PropVariantInit(&var);
+                PropVariantClear(&var);
                 var.vt = VT_UI4;
                 var.ulVal = m_ulPreviousGeolocationRadioState;
                 hr = spPropStore->SetNamedValue(PROP_STORE_KEY_PREVIOUS_RADIO_STATE, &var);
-                PropVariantClear(&var);
             }
+            PropVariantClear(&var);
         }
     }
 
@@ -473,54 +513,14 @@ HRESULT CGeolocationSensor::SetGeolocationDefaultValues(_In_ IWDFDevice* pWdfDev
         hr = m_spSensorPropertyValues->SetUnsignedIntegerValue(SENSOR_PROPERTY_RADIO_STATE_PREVIOUS, m_ulPreviousGeolocationRadioState);
     }
 
-    // TODO: Default
     if (SUCCEEDED(hr))
     {
-        PROPVARIANT var;
-
-        // Will use as a default, if not set
-        LPWSTR lat = L"1.31337";
-
-        hr = spPropStore->GetNamedValue(PROP_STORE_KEY_LATITUDE, &var);
-        if (SUCCEEDED(hr))
-        {
-            lat = var.pwszVal;
-        }
-        else
-        {
-            PropVariantInit(&var);
-            var.vt = VT_LPWSTR; //pwszVal
-            var.pwszVal = lat;
-            hr = spPropStore->SetNamedValue(PROP_STORE_KEY_LATITUDE, &var);
-            PropVariantClear(&var);
-        }
-
-        m_Latitude = _tstof(lat);
-    }
-
-    // TODO: Default
-    if (SUCCEEDED(hr))
-    {
-        PROPVARIANT var;
-
-        // Will use as a default, if not set
-        LPWSTR lon = L"1.31337";
-
-        hr = spPropStore->GetNamedValue(PROP_STORE_KEY_LONGITUDE, &var);
-        if (SUCCEEDED(hr))
-        {
-            lon = var.pwszVal;
-        }
-        else
-        {
-            PropVariantInit(&var);
-            var.vt = VT_LPWSTR; //pwszVal
-            var.pwszVal = lon;
-            hr = spPropStore->SetNamedValue(PROP_STORE_KEY_LONGITUDE, &var);
-            PropVariantClear(&var);
-        }
-
-        m_Longitude = _tstof(lon);
+        ReadDoubleSetting(spPropStore, PROP_STORE_KEY_LATITUDE, 0.0, &m_Latitude);
+        ReadDoubleSetting(spPropStore, PROP_STORE_KEY_LONGITUDE, 0.0, &m_Longitude);
+        ReadDoubleSetting(spPropStore, PROP_STORE_KEY_ALTITUDE, 0.0, &m_Altitude);
+        ReadDoubleSetting(spPropStore, PROP_STORE_KEY_ERROR_RADIUS, 5.0, &m_ErrorRadius);
+        ReadDoubleSetting(spPropStore, PROP_STORE_KEY_SPEED, 0.0, &m_Speed);
+        ReadDoubleSetting(spPropStore, PROP_STORE_KEY_HEADING, 0.0, &m_Heading);
     }
 
 #else
@@ -1009,6 +1009,97 @@ HRESULT CGeolocationSensor::UpdateGeolocationPropertyValues()
     return hr;
 }
 
+HRESULT CGeolocationSensor::ReadDoubleSetting(
+    _In_opt_ IWDFNamedPropertyStore* pPropStore,
+    _In_ LPCWSTR pszName,
+    _In_ DOUBLE dblDefault,
+    _Out_ DOUBLE* pdblValue)
+{
+    if (pdblValue == nullptr || pszName == nullptr)
+    {
+        return E_INVALIDARG;
+    }
+
+    *pdblValue = dblDefault;
+
+    // 1. Prefer well-known HKLM\SOFTWARE\FakeGPS registry key so the CLI never depends on PnP instance IDs.
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, FAKEGPS_GLOBAL_REG_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS)
+    {
+        WCHAR szBuf[128] = { 0 };
+        DWORD dwType = 0;
+        DWORD dwSize = sizeof(szBuf);
+        if (RegQueryValueExW(hKey, pszName, nullptr, &dwType, reinterpret_cast<LPBYTE>(szBuf), &dwSize) == ERROR_SUCCESS)
+        {
+            if (dwType == REG_SZ || dwType == REG_EXPAND_SZ)
+            {
+                szBuf[ARRAY_SIZE(szBuf) - 1] = L'\0';
+                DOUBLE dblParsed = 0.0;
+                if (ParseInvariantDouble(szBuf, &dblParsed))
+                {
+                    *pdblValue = dblParsed;
+                    RegCloseKey(hKey);
+                    return S_OK;
+                }
+            }
+        }
+        RegCloseKey(hKey);
+    }
+
+    // 2. Fallback to per-device WDF property store (backwards compatibility).
+    if (pPropStore != nullptr)
+    {
+        PROPVARIANT var;
+        PropVariantInit(&var);
+        HRESULT hr = pPropStore->GetNamedValue(pszName, &var);
+        if (SUCCEEDED(hr))
+        {
+            DOUBLE dblParsed = dblDefault;
+            bool fParsed = false;
+
+            if ((var.vt == VT_LPWSTR && var.pwszVal != nullptr) ||
+                (var.vt == VT_BSTR && var.bstrVal != nullptr))
+            {
+                LPCWSTR pszVal = (var.vt == VT_LPWSTR) ? var.pwszVal : var.bstrVal;
+                fParsed = ParseInvariantDouble(pszVal, &dblParsed);
+            }
+            else if (var.vt == VT_R8)
+            {
+                dblParsed = var.dblVal;
+                fParsed = _finite(dblParsed) != 0;
+            }
+            else if (var.vt == VT_R4)
+            {
+                dblParsed = static_cast<DOUBLE>(var.fltVal);
+                fParsed = _finite(dblParsed) != 0;
+            }
+            else if (var.vt == VT_I4)
+            {
+                dblParsed = static_cast<DOUBLE>(var.lVal);
+                fParsed = true;
+            }
+            else if (var.vt == VT_UI4)
+            {
+                dblParsed = static_cast<DOUBLE>(var.ulVal);
+                fParsed = true;
+            }
+
+            PropVariantClear(&var);
+            if (fParsed)
+            {
+                *pdblValue = dblParsed;
+                return S_OK;
+            }
+        }
+        else
+        {
+            PropVariantClear(&var);
+        }
+    }
+
+    return S_FALSE;
+}
+
 /*++
 
 CGeolocationSensor::UpdateGeolocationDataValues
@@ -1018,6 +1109,8 @@ CGeolocationSensor::UpdateGeolocationDataValues
 --*/
 HRESULT CGeolocationSensor::UpdateGeolocationDataFieldValues()
 {
+    CComCritSecLock<CComAutoCriticalSection> scopeLock(m_CriticalSection);
+
     HRESULT hr = S_OK;
 
     // Only use the device if powered on
@@ -1033,44 +1126,50 @@ HRESULT CGeolocationSensor::UpdateGeolocationDataFieldValues()
             PROPVARIANT value;
             PropVariantInit(&value);
 
-            // move out of loop?
             CComPtr<IWDFNamedPropertyStore> spPropStore;
-            hr = m_pWdfDevice->RetrieveDevicePropertyStore(NULL, WdfPropertyStoreCreateIfMissing, &spPropStore, NULL);
-
-            // TODO: Default
-            if (SUCCEEDED(hr))
+            if (m_pWdfDevice != nullptr)
             {
-                PROPVARIANT var;
-                hr = spPropStore->GetNamedValue(PROP_STORE_KEY_LATITUDE, &var);
-                if (SUCCEEDED(hr))
-                {
-                    LPWSTR lat;
-                    lat = var.pwszVal;
-                    m_Latitude = _tstof(lat);
-                }
+                (void)m_pWdfDevice->RetrieveDevicePropertyStore(NULL, WdfPropertyStoreCreateIfMissing, &spPropStore, NULL);
             }
 
-            if (SUCCEEDED(hr))
+            DOUBLE dblNewLatitude = m_Latitude;
+            DOUBLE dblNewLongitude = m_Longitude;
+            DOUBLE dblNewAltitude = m_Altitude;
+            DOUBLE dblNewErrorRadius = m_ErrorRadius;
+            DOUBLE dblNewSpeed = m_Speed;
+            DOUBLE dblNewHeading = m_Heading;
+
+            ReadDoubleSetting(spPropStore, PROP_STORE_KEY_LATITUDE, m_Latitude, &dblNewLatitude);
+            ReadDoubleSetting(spPropStore, PROP_STORE_KEY_LONGITUDE, m_Longitude, &dblNewLongitude);
+            ReadDoubleSetting(spPropStore, PROP_STORE_KEY_ALTITUDE, m_Altitude, &dblNewAltitude);
+            ReadDoubleSetting(spPropStore, PROP_STORE_KEY_ERROR_RADIUS, m_ErrorRadius, &dblNewErrorRadius);
+            ReadDoubleSetting(spPropStore, PROP_STORE_KEY_SPEED, m_Speed, &dblNewSpeed);
+            ReadDoubleSetting(spPropStore, PROP_STORE_KEY_HEADING, m_Heading, &dblNewHeading);
+
+            if (dblNewErrorRadius <= 0.0)
             {
-                PROPVARIANT var;
-                hr = spPropStore->GetNamedValue(PROP_STORE_KEY_LONGITUDE, &var);
-                if (SUCCEEDED(hr))
-                {
-                    LPWSTR lon;
-                    lon = var.pwszVal;
-                    m_Longitude = _tstof(lon);
-                }
+                dblNewErrorRadius = 5.0;
             }
 
-            DOUBLE dblNewLatitude               = m_Latitude;
-            DOUBLE dblNewLongitude              = m_Longitude;
+            if (!m_fHasReportedOnce ||
+                fabs(dblNewLatitude - m_Latitude) > 1e-9 ||
+                fabs(dblNewLongitude - m_Longitude) > 1e-9 ||
+                fabs(dblNewAltitude - m_Altitude) > 1e-6 ||
+                fabs(dblNewErrorRadius - m_ErrorRadius) > 1e-6 ||
+                fabs(dblNewSpeed - m_Speed) > 1e-6 ||
+                fabs(dblNewHeading - m_Heading) > 1e-6)
+            {
+                m_Latitude = dblNewLatitude;
+                m_Longitude = dblNewLongitude;
+                m_Altitude = dblNewAltitude;
+                m_ErrorRadius = dblNewErrorRadius;
+                m_Speed = dblNewSpeed;
+                m_Heading = dblNewHeading;
+                m_fLocationChanged = TRUE;
+                m_fHasReportedOnce = TRUE;
+            }
 
-            // NOTE: these guys are currently static values
-            const DOUBLE dblNewErrorRadius      = 4.321;
-            const DOUBLE dblNewAltitude         = 0;
-            const DOUBLE dblNewAltitudeError    = 9.876;
-            const DOUBLE dblNewSpeed            = 0;
-            const DOUBLE dblNewHeading          = 0;
+            const DOUBLE dblNewAltitudeError = 5.0;
 
             bool fStateChanged = FALSE;
             bool fHasValidData = FALSE;

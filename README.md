@@ -1,64 +1,59 @@
-# FakeGPS
+# FakeGPS (Revived for Windows 10/11)
 
-**Note: this driver is NOT maintained by the author at this time**
+A modernized fork of [juliankay/FakeGPS](https://github.com/juliankay/FakeGPS) — a virtual Windows UMDF Geolocation Sensor driver and .NET 8 CLI for providing GPS coordinates without physical GPS hardware.
 
-FakeGPS is a Windows driver which allows the user to provide geolocation information without a physical GPS device.
+## What's Fixed in v2.0
 
-**Note: in order to use FakeGPS please download [the released binary](https://github.com/juliankay/FakeGPS/releases), not the source code.**
-
-## Why?
-Windows 10 includes Cortana, a digital assistant which can help you with location based reminders.
-When there is no GPS device the location services in Windows will try to guess where you are geographically using other means like Wi-Fi or IP address.
-These methods don't always work, rendering the location-based features of Cortana as useless.
-
-This is especially noticeable on virtual machines which provide geolocation of the cloud infrastructure, not where the user is.
-
-For more information on why you might want this see [Using Cortana with a Fake GPS Driver on Windows 10](http://juliankay.com/development/using-cortana-with-a-fake-gps-driver-on-windows-10/).
+- **No more hardcoded `ROOT\UNKNOWN\0000` (`NullReferenceException`):** Coordinates are stored in `HKLM\SOFTWARE\FakeGPS` and synced to any dynamically discovered `Sensors\FakeGPS` PnP device instances.
+- **No more WUDFHost crashes or memory leaks:** Fixed uninitialized/unreleased `PROPVARIANT` bugs and unsafe null dereferences in `GeolocationSensor.cpp`, and statically linked ATL so `atl140.dll` is never missing.
+- **Live coordinate updates (no driver restart needed):** The sensor event thread polls for registry updates every second and raises `SENSOR_EVENT_DATA_UPDATED` automatically when coordinates change.
+- **Locale-safe parsing:** Both the C++ driver (`_wcstod_l` with C locale) and C# CLI (`CultureInfo.InvariantCulture`) parse/format decimals consistently regardless of Windows regional settings.
+- **Altitude, Accuracy, Speed, Heading:** All four optional fields can be set via CLI flags and are reported by the sensor.
+- **Modern Windows 10/11 Location API:** CLI upgraded from .NET Framework 4.5.2 (`System.Device.Location`) to .NET 8 (`Windows.Devices.Geolocation.Geolocator`) with real async timeouts and clear permission diagnostics.
+- **Clean Windows 10/11 INF + Automated CI:** Removed deprecated UMDF 1.x coinstaller entries; GitHub Actions builds, catalogs (`Inf2Cat`), test-signs, tests, and packages `FakeGPS-win-x64.zip` on every push.
 
 ## Requirements
 
-1. Windows 10 x64
-2. Test Mode Enabled (`bcdedit /set testsigning on`)
+1. Windows 10 or Windows 11 (x64)
+2. Test Signing Mode enabled (`bcdedit /set testsigning on` + reboot; incompatible with Secure Boot)
+3. Windows Location Services enabled (*Settings → Privacy & security → Location*)
 
-Note that Test Mode may be incompatible with BitLocker and Secure Boot.
+## Installation
 
-## Usage
+1. Download `FakeGPS-win-x64.zip` from the latest GitHub Actions run (or Release) and extract it.
+2. Open an **Administrator PowerShell** in the extracted folder and run:
+   ```powershell
+   .\install.ps1
+   ```
+   This trusts `FakeGPS-TestCert.cer`, stages `FakeGPS.inf` into the Driver Store, and guides/creates the `Sensors\FakeGPS` virtual sensor device.
 
-### Driver Installation
+## CLI Usage
 
-* Ensure your system meets the requirements (**Test Mode must be enabled**)
-* [Download the latest version of the released binary](https://github.com/juliankay/FakeGPS/releases) as a zip and extract to a folder
-* Install the driver using "Add Legacy Hardware" in Device Manager
-* Confirm you want to install the unsigned driver
-    * The driver may say it failed to start on first use, see issue #3
+Run from an **Administrator** terminal when setting coordinates or restarting the device:
 
-Note the settings are currently stored in `HKLM\System\CurrentControlSet\Enum\ROOT\UNKNOWN\0000\Device Parameters\FakeGPS` but this will change, see issue #2
+```powershell
+# Set latitude & longitude (updates live within ~1s)
+.\FakeGPS.exe -s 51.51786,-0.102216
 
-### Command Line Options
+# Set with optional altitude, accuracy, speed, and heading
+.\FakeGPS.exe -s -15.3875,28.3228 --altitude 1277 --accuracy 3 --speed 0 --heading 90
 
-Usage: FakeGPS -command
+# Read current location from registry and Windows Location API
+.\FakeGPS.exe -g
 
-```
-FakeGPS -g              get current status
-FakeGPS -s <lat,long>   set latitude and longitude
-```
+# Inspect discovered PnP devices and stored coordinates
+.\FakeGPS.exe --status
 
-Example:
-
-```
-PS> FakeGPS -s 51.51786,-0.102216
-The following location has been set in the driver's registry settings:
-Lat:    51.51786
-Long:   -0.102216
-
-PS> FakeGPS -g
-The following location has been got from the Windows location API:
-Lat:    51.51786
-Long:   -0.102216
+# Force-restart the FakeGPS sensor device if needed
+.\FakeGPS.exe -r
 ```
 
-Note: Once you have set the latitude and longitude you may need to restart the device driver for it take effect. This is due to the Geolocation driver caching the last result and may be fixed in future versions.
+## Uninstall
 
-## Questions?
+```powershell
+.\uninstall.ps1
+```
 
-Please note that I no longer use this tool, and at the time of this update I have not touched the code in about three years, so while you're free to create issues - I'm not going to be fixing them. ✌️
+## Building
+
+All builds run automatically in GitHub Actions (`.github/workflows/ci.yml`) using Microsoft's official WDK NuGet packages (`Microsoft.Windows.WDK.x64`) and .NET 8 SDK.

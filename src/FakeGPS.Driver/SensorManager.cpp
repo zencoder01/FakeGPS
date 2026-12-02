@@ -760,9 +760,19 @@ DWORD WINAPI CSensorManager::_SensorEventThreadProc(_In_ LPVOID pvData)
         return 0;
     }
 
-    while (pParent->IsActive() &&
-        (WAIT_OBJECT_0 == WaitForSingleObject(pParent->GetSensorEventHandle(), INFINITE)))
+    while (pParent->IsActive())
     {
+        DWORD dwWait = WaitForSingleObject(pParent->GetSensorEventHandle(), 1000);
+        if (!pParent->IsActive())
+        {
+            break;
+        }
+
+        if (dwWait != WAIT_OBJECT_0 && dwWait != WAIT_TIMEOUT)
+        {
+            break;
+        }
+
         hr = S_OK;
 
         hr = pThis->EnterProcessing(PROCESSING_ISENSOREVENT);
@@ -785,8 +795,28 @@ DWORD WINAPI CSensorManager::_SensorEventThreadProc(_In_ LPVOID pvData)
 
                 pSensor = pThis->m_pSensorList.GetAt(pThis->m_pSensorList.FindIndex(i));
 
+                BOOL fShouldPost = (dwWait == WAIT_OBJECT_0) ? pSensor->HasValidDataEvent() : FALSE;
+
+                if (Geolocation == pSensor->m_SensorType)
+                {
+                    CGeolocationSensor* pGeo = static_cast<CGeolocationSensor*>(pSensor);
+                    if (dwWait == WAIT_TIMEOUT)
+                    {
+                        if (SUCCEEDED(pGeo->UpdateGeolocationDataFieldValues()) && pGeo->HasLocationChanged())
+                        {
+                            fShouldPost = TRUE;
+                            pGeo->MarkLocationReported();
+                        }
+                    }
+                    else if (pGeo->HasLocationChanged())
+                    {
+                        fShouldPost = TRUE;
+                        pGeo->MarkLocationReported();
+                    }
+                }
+
                 // Check if this Sensor has valid data to post
-                if (TRUE == pSensor->HasValidDataEvent())
+                if (TRUE == fShouldPost)
                 {
                     // Update sensor state to ready if needed
                     bool fStateChanged = FALSE;

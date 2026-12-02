@@ -1,96 +1,133 @@
 ﻿namespace FakeGPS.Common
 {
     using System;
-    using System.Device.Location;
     using System.Globalization;
     using System.Text.RegularExpressions;
     using System.Threading;
+    using System.Threading.Tasks;
+    using Windows.Devices.Geolocation;
 
     /// <summary>
-    /// Static class to help with Geolocation operations.
+    /// Static class to help with Geolocation parsing, validation, and querying the Windows Location API.
     /// </summary>
     public static class GeolocationHelper
     {
-        // http://stackoverflow.com/questions/3518504/regular-expression-for-matching-latitude-longitude-coordinates
-        private static Regex regex = new Regex(@"^([-+]?\d{1,2}([.]\d+)?),\s*([-+]?\d{1,3}([.]\d+)?)$");
+        private static readonly Regex LatLongRegex = new Regex(
+            @"^\s*([-+]?\d{1,2}(?:\.\d+)?),\s*([-+]?\d{1,3}(?:\.\d+)?)\s*$",
+            RegexOptions.Compiled);
 
         /// <summary>
-        /// Checks to see if the location string is valid.
+        /// Checks whether a "lat,lon" string is well-formed and within valid geographic bounds.
         /// </summary>
-        /// <param name="latLong">The location string.</param>
-        /// <returns>
-        /// A value indicating whether the location string was valid.
-        /// </returns>
-        public static bool IsValid(string latLong)
+        public static bool IsValid(string? latLong)
         {
-            // protect IsMatch from null
+            return TryParse(latLong, out _);
+        }
+
+        /// <summary>
+        /// Attempts to parse a "lat,lon" string into a <see cref="LatLong"/>.
+        /// </summary>
+        public static bool TryParse(string? latLong, out LatLong? result)
+        {
+            result = null;
             if (string.IsNullOrWhiteSpace(latLong))
             {
                 return false;
             }
 
-            // will return false if invalid
-            return regex.IsMatch(latLong);
+            var match = LatLongRegex.Match(latLong);
+            if (!match.Success)
+            {
+                return false;
+            }
+
+            if (!double.TryParse(match.Groups[1].Value, NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var lat) ||
+                !double.TryParse(match.Groups[2].Value, NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var lon))
+            {
+                return false;
+            }
+
+            if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0)
+            {
+                return false;
+            }
+
+            result = new LatLong
+            {
+                Latitude = lat,
+                Longitude = lon,
+            };
+
+            return true;
         }
 
         /// <summary>
-        /// Convert a location string to a <see cref="LatLong"/>.
+        /// Converts a location string to a <see cref="LatLong"/>.
         /// </summary>
-        /// <param name="latLong">The location string.</param>
-        /// <returns>
-        /// The <see cref="LatLong"/> instance.
-        /// </returns>
-        public static LatLong ToLatLong(string latLong)
+        public static LatLong ToLatLong(string? latLong)
         {
-            if (!IsValid(latLong))
+            if (!TryParse(latLong, out var parsed) || parsed == null)
             {
-                // TODO: Handle invalid string input.
-                throw new NotImplementedException();
+                throw ErrorHelper.InvalidArguments(
+                    "Invalid coordinates '{0}'. Expected format: <latitude>,<longitude> (e.g., 51.51786,-0.102216).",
+                    latLong ?? string.Empty);
             }
+
+            return parsed;
+        }
+
+        /// <summary>
+        /// Queries the current location from the Windows 10/11 Geolocation API.
+        /// </summary>
+        public static async Task<LatLong> GetAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        {
+            var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(5);
+
+            var geolocator = new Geolocator
+            {
+                DesiredAccuracy = PositionAccuracy.High,
+            };
+
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(effectiveTimeout);
 
             try
             {
-                // ok we've got a well formated latLong string
-                var splits = latLong.Split(',');
+                var pos = await geolocator.GetGeopositionAsync(
+                    maximumAge: TimeSpan.Zero,
+                    timeout: effectiveTimeout).AsTask(cts.Token).ConfigureAwait(false);
 
-                return new LatLong()
+                var coord = pos.Coordinate.Point.Position;
+                return new LatLong
                 {
-                    Latitude = Convert.ToDouble(splits[0], CultureInfo.InvariantCulture),
-                    Longitude = Convert.ToDouble(splits[1], CultureInfo.InvariantCulture)
+                    Latitude = coord.Latitude,
+                    Longitude = coord.Longitude,
+                    Altitude = coord.Altitude,
+                    ErrorRadius = pos.Coordinate.Accuracy,
+                    Speed = pos.Coordinate.Speed,
+                    Heading = pos.Coordinate.Heading,
                 };
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException ex)
             {
-                // TODO: Handle invalid string parsing.
-                throw ex;
+                throw new InvalidOperationException(
+                    "Windows Location Services denied access. Enable Settings > Privacy & security > Location > 'Location services' and 'Let desktop apps access your location'.",
+                    ex);
+            }
+            catch (OperationCanceledException ex)
+            {
+                throw new TimeoutException(
+                    $"Timed out after {effectiveTimeout.TotalSeconds:0.#}s waiting for Windows Location API. Ensure the FakeGPS driver is installed, started, and Location Services are enabled.",
+                    ex);
             }
         }
 
         /// <summary>
-        /// Get the current location from the Windows location API.
+        /// Synchronous wrapper for <see cref="GetAsync"/>.
         /// </summary>
-        /// <returns>
-        /// The <see cref="LatLong"/> instance.
-        /// </returns>
-        /// <remarks>
-        /// This currently includes Thread.Sleep hack to ensure the device is ready.
-        /// </remarks>
         public static LatLong Get()
         {
-            GeoCoordinateWatcher watcher = new GeoCoordinateWatcher();
-
-            watcher.TryStart(true, TimeSpan.FromMilliseconds(1000));
-
-            // TODO: hack hack hack
-            Thread.Sleep(1000);
-
-            GeoCoordinate coord = watcher.Position.Location;
-
-            return new LatLong()
-            {
-                Latitude = coord.Latitude,
-                Longitude = coord.Longitude
-            };
+            return GetAsync().GetAwaiter().GetResult();
         }
     }
 }

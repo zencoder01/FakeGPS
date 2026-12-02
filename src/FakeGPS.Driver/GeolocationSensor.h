@@ -37,6 +37,8 @@ public:
 
     HRESULT UpdateGeolocationPropertyValues();
     HRESULT UpdateGeolocationDataFieldValues();
+    BOOL HasLocationChanged() const { return m_fLocationChanged; }
+    void MarkLocationReported() { m_fLocationChanged = FALSE; }
 
 //TODO define this == 1 if the sensor must have a known unique ID for all instances on any system
 #define USE_GEOLOCATION_SPECIFIC_UNIQUE_ID      1
@@ -54,9 +56,20 @@ private:
     HRESULT AddGeolocationSettablePropertyKeys();
     HRESULT AddGeolocationDataFieldKeys();
     HRESULT SetGeolocationDefaultValues(_In_ IWDFDevice* pWdfDevice);
+    HRESULT ReadDoubleSetting(
+        _In_opt_ IWDFNamedPropertyStore* pPropStore,
+        _In_ LPCWSTR pszName,
+        _In_ DOUBLE dblDefault,
+        _Out_ DOUBLE* pdblValue);
 
     DOUBLE m_Latitude;
     DOUBLE m_Longitude;
+    DOUBLE m_Altitude;
+    DOUBLE m_ErrorRadius;
+    DOUBLE m_Speed;
+    DOUBLE m_Heading;
+    BOOL m_fLocationChanged;
+    BOOL m_fHasReportedOnce;
 
     // TODO: m_spWdfDevice2?
     IWDFDevice* m_pWdfDevice;

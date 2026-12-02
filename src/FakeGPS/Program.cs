@@ -2,87 +2,177 @@
 {
     using System;
     using System.Diagnostics;
-
-    using FakeGPS.Common;
-
+    using System.Globalization;
+    using System.Threading.Tasks;
     using CommandLine;
+    using FakeGPS.Common;
 
     /// <summary>
     /// The FakeGPS Command Line Program.
     /// </summary>
-    internal class Program
+    internal static class Program
     {
-        /// <summary>
-        /// The main entry point for the application.
-        /// </summary>
-        /// <param name="args">The Command Line Arguments.</param>
-        public static void Main(string[] args)
+        public static async Task<int> Main(string[] args)
         {
-            // not keen on the format of --help so let's do our own here
             if (args == null || args.Length == 0)
             {
                 ConsoleHelper.WriteHeader();
                 ConsoleHelper.WriteHelp();
-                ConsoleHelper.WriteDebugExit();
-                return;
+                return 0;
             }
 
-            var parser = new Parser();
+            var parser = new Parser(with =>
+            {
+                with.HelpWriter = Console.Out;
+                with.CaseInsensitiveEnumValues = true;
+            });
 
-            // get the command line parser results
-            var results = parser.ParseArguments<Options>(args);
-
-            // execute program functionality and return an exit code
+            var result = parser.ParseArguments<Options>(args);
             var exitCode = 1;
 
-            results.WithParsed(
-                options =>
+            await result.MapResult(
+                async options =>
                 {
                     try
                     {
+                        var didWork = false;
+
                         if (!string.IsNullOrWhiteSpace(options.LatLong))
                         {
-                            // we have been given a set option
-                            if (!GeolocationHelper.IsValid(options.LatLong))
-                            {
-                                ErrorHelper.InvalidArguments("Invalid LatLong");
-                            }
-
-                            // set the value to the registry
+                            didWork = true;
                             var latLong = GeolocationHelper.ToLatLong(options.LatLong);
-                            RegistryHelper.SetLatLong(latLong);
+                            latLong.Altitude = options.Altitude;
+                            latLong.ErrorRadius = options.Accuracy;
+                            latLong.Speed = options.Speed;
+                            latLong.Heading = options.Heading;
 
-                            Console.WriteLine("The following location has been set in the driver's registry settings:");
+                            var updatedPaths = RegistryHelper.SetLatLong(latLong);
+
+                            Console.WriteLine("Location updated in registry:");
                             ConsoleHelper.WriteLatLong(latLong);
+                            foreach (var path in updatedPaths)
+                            {
+                                Console.WriteLine($"  -> {path}");
+                            }
+                        }
+
+                        if (options.Restart)
+                        {
+                            didWork = true;
+                            RestartFakeGpsDevices();
+                        }
+
+                        if (options.Status)
+                        {
+                            didWork = true;
+                            PrintStatus();
                         }
 
                         if (options.Get)
                         {
-                            // get the value from the location API
-                            var latLong = GeolocationHelper.Get();
+                            didWork = true;
+                            var stored = RegistryHelper.GetStoredLocation();
+                            if (stored != null)
+                            {
+                                Console.WriteLine("Stored in FakeGPS registry:");
+                                ConsoleHelper.WriteLatLong(stored);
+                            }
 
-                            Console.WriteLine("The following location has been returned from the Windows location API:");
-                            ConsoleHelper.WriteLatLong(latLong);
+                            var apiLoc = await GeolocationHelper.GetAsync().ConfigureAwait(false);
+                            Console.WriteLine("Returned from Windows Location API:");
+                            ConsoleHelper.WriteLatLong(apiLoc);
                         }
+
+                        if (!didWork)
+                        {
+                            ConsoleHelper.WriteHeader();
+                            ConsoleHelper.WriteHelp();
+                        }
+
+                        exitCode = 0;
                     }
                     catch (Exception ex)
                     {
                         ConsoleHelper.WriteError(ex.Message);
-
-                        // if the debugger is attached, break.
-                        if (Debugger.IsAttached)
-                        {
-                            Debugger.Break();
-                        }
-
                         exitCode = 1;
                     }
+                },
+                _ =>
+                {
+                    exitCode = 1;
+                    return Task.CompletedTask;
+                }).ConfigureAwait(false);
 
-                    exitCode = 0;
-                });
+            return exitCode;
+        }
 
-            Environment.Exit(exitCode);
-            ConsoleHelper.WriteDebugExit();
+        private static void PrintStatus()
+        {
+            var instances = RegistryHelper.FindFakeGpsInstanceIds();
+            Console.WriteLine($"FakeGPS PnP device instances found: {instances.Count}");
+            foreach (var id in instances)
+            {
+                Console.WriteLine($"  - {id}");
+            }
+
+            var stored = RegistryHelper.GetStoredLocation();
+            if (stored != null)
+            {
+                Console.WriteLine("Stored coordinates:");
+                ConsoleHelper.WriteLatLong(stored);
+            }
+            else
+            {
+                Console.WriteLine("No coordinates stored yet in HKLM\\SOFTWARE\\FakeGPS.");
+            }
+        }
+
+        private static void RestartFakeGpsDevices()
+        {
+            var instances = RegistryHelper.FindFakeGpsInstanceIds();
+            if (instances.Count == 0)
+            {
+                Console.WriteLine("No FakeGPS device instances found to restart.");
+                return;
+            }
+
+            foreach (var instanceId in instances)
+            {
+                Console.WriteLine($"Restarting {instanceId}...");
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "pnputil.exe",
+                    Arguments = $"/restart-device \"{instanceId}\"",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+
+                using var proc = Process.Start(psi);
+                if (proc == null)
+                {
+                    throw new InvalidOperationException("Failed to launch pnputil.exe.");
+                }
+
+                var stdout = proc.StandardOutput.ReadToEnd();
+                var stderr = proc.StandardError.ReadToEnd();
+                proc.WaitForExit();
+
+                if (!string.IsNullOrWhiteSpace(stdout))
+                {
+                    Console.WriteLine(stdout.Trim());
+                }
+
+                if (proc.ExitCode != 0)
+                {
+                    throw new InvalidOperationException(
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "pnputil /restart-device failed (exit {0}): {1}",
+                            proc.ExitCode,
+                            stderr.Trim()));
+                }
+            }
         }
     }
 }
