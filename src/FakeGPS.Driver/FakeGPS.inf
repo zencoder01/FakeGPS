@@ -25,16 +25,11 @@ PnpLockdown = 1
 [FakeGPS_Install.NT]
 CopyFiles       = UMDriverCopy
 AddProperty     = DriverPropertiesSection
-Include         = WUDFRD.inf
-Needs           = WUDFRD.NT
 
 [FakeGPS_Install.NT.hw]
-Include         = WUDFRD.inf
-Needs           = WUDFRD.NT.HW
 
 [FakeGPS_Install.NT.Services]
-Include         = WUDFRD.inf
-Needs           = WUDFRD.NT.Services
+AddService      = WUDFRd,0x000001fa,WUDFRD_ServiceInstall
 
 [FakeGPS_Install.NT.Wdf]
 UmdfService             = FakeGPS,UMDFFakeGPS_Install
@@ -47,6 +42,14 @@ UmdfImpersonationLevel  = Impersonation
 UmdfLibraryVersion      = $UMDFVERSION$
 ServiceBinary           = %12%\UMDF\FakeGPS.dll
 DriverCLSID             = {ceeb6d87-3f96-4cc8-9f46-369939171dc7}
+
+[WUDFRD_ServiceInstall]
+DisplayName     = %WudfRdDisplayName%
+ServiceType     = 1
+StartType       = 3
+ErrorControl    = 1
+ServiceBinary   = %12%\WUDFRd.sys
+LoadOrderGroup  = Base
 
 [SourceDisksFiles]
 FakeGPS.dll = 1
